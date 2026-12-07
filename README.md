@@ -1,6 +1,6 @@
 # CPP-Windows-HTTPS-Wrapper
 
-A lightweight, dependency-free C++ HTTP/1.x and HTTPS client & server library for Windows (`x64`). Built directly on top of native Windows Winsock2 for networking and Windows SChannel / CryptoAPI for TLS encryption—requiring no external dependencies such as OpenSSL or libcurl.
+A lightweight, zero-dependency C++ HTTP/1.x and HTTPS client & server library for **Windows-x64**. Built directly on top of native Windows Winsock2 (`Ws2_32`) and Windows SChannel / CryptoAPI (`Secur32`, `Crypt32`), it eliminates the need for external third-party TLS libraries such as OpenSSL or libcurl.
 
 ---
 
@@ -8,83 +8,99 @@ A lightweight, dependency-free C++ HTTP/1.x and HTTPS client & server library fo
 
 ```text
 CPP-Windows-HTTPS-Wrapper/
+├── CMakeLists.txt
 ├── include/
-│   └── HTTPS_Parser.h      # Public C++ declarations & inline HTTP parsing helpers
-├── lib/
-│   └── HTTPS_Parser.lib    # Precompiled Windows-x64 static library
-└── README.md
+│   └── HTTPS_Parser.h
+└── lib/
+    ├── Debug/
+    │   └── HTTPS_Parser.lib
+    └── Release/
+        └── HTTPS_Parser.lib
 ```
 
 ---
 
 ## Features
 
-* **Zero External Dependencies:** Uses built-in Win32 system libraries (`Ws2_32.lib`, `Secur32.lib`, `Crypt32.lib`).
+* **Zero External Dependencies:** Uses native Win32 APIs (`Ws2_32.lib`, `Secur32.lib`, `Crypt32.lib`).
 * **HTTP & HTTPS Client (`HttpClient`):**
-  * Supports `GET` and `POST` requests over `http://` and `https://`.
-  * Supports IPv4, IPv6 (bracketed notation, e.g., `http://[::1]:8080/`), and custom ports.
-  * Handles `Content-Length`, `Transfer-Encoding: chunked` decoding, `1xx` informational responses, and case-insensitive header lookups.
-  * Configurable TLS certificate validation (`ignoreCertificateErrors`) and built-in 30-second socket send/receive timeouts.
-* **TLS Stream Wrapper (`TlsStream`):**
-  * Wraps a Winsock `SOCKET` for client or server TLS encryption via Windows SChannel, including mid-stream TLS renegotiation.
-  * Falls back seamlessly to unencrypted plain-text socket I/O when initialized without a server certificate (server mode) or hostname (client mode).
-* **Server-Side HTTP/HTTPS Utilities (`HttpServerParser`):**
-  * Parses incoming HTTP/1.x requests (`receiveRequest`) and formats HTTP/1.1 responses (`sendResponse`).
-  * Loads server certificates directly from the Windows `"MY"` (Personal) Certificate Store via `loadCertificateFromStore`.
+  * Supports `GET` and `POST` requests with custom `Content-Type` headers.
+  * Parses IPv4, hostname, and bracketed IPv6 URLs (e.g., `https://[::1]:8443/path`).
+  * Automatic `Content-Length` handling and `Transfer-Encoding: chunked` body decoding.
+  * Case-insensitive response header lookup (`getHeader`).
+  * Built-in 30-second send/receive socket timeouts and a 64 MiB maximum response cap.
+  * Optional certificate validation bypass for local development/testing.
+* **Server-Side HTTP/HTTPS Stream & Parser (`TlsStream` & `HttpServerParser`):**
+  * Wraps Winsock `SOCKET` handles in an SChannel TLS stream (with plain-text fallback when no server certificate or SNI hostname is supplied).
+  * Handles TLS session renegotiation (`SEC_I_RENEGOTIATE`) and clean `close_notify` shutdowns (`SEC_I_CONTEXT_EXPIRED`).
+  * Parses incoming HTTP/1.x requests (up to 64 KiB header size and 64 MiB payload limit) and formats HTTP/1.1 responses.
+  * Loads X.509 server certificates directly from the Windows `"MY"` (Personal) Certificate Store.
 
 ---
 
 ## Requirements
 
-* **Operating System:** Windows (`x64`, Windows Vista / Server 2008 or newer)
-* **Compiler:** MSVC (Visual Studio 2017 or newer recommended)
+* **Platform:** Windows-x64 (64-bit Windows Vista / Server 2008 or newer)
+* **Compiler:** MSVC (Visual Studio 2019 / 2022) targeting `x64`
 * **C++ Standard:** C++11 or later
-* **System Libraries:** `Ws2_32.lib`, `Secur32.lib`, `Crypt32.lib` *(automatically linked via `#pragma comment(lib, ...)` in `HTTPS_Parser.h`)*
+* **System Libraries:** `Ws2_32.lib`, `Secur32.lib`, `Crypt32.lib`
 
 ---
 
-## CMake Integration (`Windows-x64`)
+## Integration (CMake — Windows-x64)
 
-Add the repository (or its `include/` and `lib/` directories) to your project and configure `CMakeLists.txt` as follows:
+### Option A: Using the included `CMakeLists.txt` (Recommended)
+
+Add this repository as a subdirectory in your project's `CMakeLists.txt`. CMake will automatically select `lib/Debug/HTTPS_Parser.lib` for Debug builds and `lib/Release/HTTPS_Parser.lib` for Release builds:
 
 ```cmake
 cmake_minimum_required(VERSION 3.15)
-project(MyWindowsHttpsApp LANGUAGES CXX)
+project(MyApp CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Ensure Windows-x64 target
-if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
-    message(FATAL_ERROR "HTTPS_Parser.lib requires a Windows-x64 target.")
-endif()
+# Add CPP-Windows-HTTPS-Wrapper
+add_subdirectory(path/to/CPP-Windows-HTTPS-Wrapper)
 
-# Import the precompiled static library
-set(HTTPS_WRAPPER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/CPP-Windows-HTTPS-Wrapper")
-
-add_library(HTTPS_Parser STATIC IMPORTED)
-set_target_properties(HTTPS_Parser PROPERTIES
-    IMPORTED_LOCATION "${HTTPS_WRAPPER_DIR}/lib/HTTPS_Parser.lib"
-    INTERFACE_INCLUDE_DIRECTORIES "${HTTPS_WRAPPER_DIR}/include"
-)
-
-# Link required Win32 networking and SChannel libraries
-target_link_libraries(HTTPS_Parser INTERFACE
-    Ws2_32
-    Secur32
-    Crypt32
-)
-
-# Link HTTPS_Parser to your executable
 add_executable(MyApp main.cpp)
 target_link_libraries(MyApp PRIVATE HTTPS_Parser)
 ```
+
+### Option B: Manual Target Setup
+
+If you prefer defining the imported target directly inside your own `CMakeLists.txt`:
+
+```cmake
+if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "HTTPS_Parser only supports Windows-x64.")
+endif()
+
+set(HTTPS_WRAPPER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/path/to/CPP-Windows-HTTPS-Wrapper")
+
+add_library(HTTPS_Parser STATIC IMPORTED)
+set_target_properties(HTTPS_Parser PROPERTIES
+    IMPORTED_CONFIGURATIONS "DEBUG;RELEASE"
+    IMPORTED_LOCATION_DEBUG "${HTTPS_WRAPPER_DIR}/lib/Debug/HTTPS_Parser.lib"
+    IMPORTED_LOCATION_RELEASE "${HTTPS_WRAPPER_DIR}/lib/Release/HTTPS_Parser.lib"
+    MAP_IMPORTED_CONFIG_MINSIZEREL Release
+    MAP_IMPORTED_CONFIG_RELWITHDEBINFO Release
+    INTERFACE_INCLUDE_DIRECTORIES "${HTTPS_WRAPPER_DIR}/include"
+)
+
+target_link_libraries(HTTPS_Parser INTERFACE Ws2_32 Secur32 Crypt32)
+
+# Link against your executable
+target_link_libraries(MyApp PRIVATE HTTPS_Parser)
+```
+
+*(Note: Ensure your project's MSVC runtime library setting—`/MDd` for Debug and `/MD` for Release, or `/MTd` and `/MT`—matches the configuration used to compile `HTTPS_Parser.lib`.)*
 
 ---
 
 ## Usage Examples
 
-### 1. HTTP / HTTPS Client (`GET` and `POST`)
+### 1. HTTPS Client (`GET` and `POST`)
 
 ```cpp
 #include <HTTPS_Parser.h>
@@ -92,7 +108,7 @@ target_link_libraries(MyApp PRIVATE HTTPS_Parser)
 
 int main() {
     try {
-        // Pass true to ignore TLS certificate validation errors (useful for self-signed certs)
+        // Pass true to ignore SSL/TLS certificate validation errors (useful for self-signed certs)
         HttpClient client(false);
 
         // Perform a GET request
@@ -102,54 +118,56 @@ int main() {
         std::cout << "Body:\n" << getRes.body << "\n\n";
 
         // Perform a POST request
-        std::string jsonPayload = R"({"hello": "world"})";
+        std::string jsonBody = R"({"hello":"world"})";
         HttpClient::Response postRes = client.post(
-            "https://example.com/api/data",
-            jsonPayload,
+            "https://httpbin.org/post",
+            jsonBody,
             "application/json"
         );
         std::cout << "POST Status: " << postRes.statusCode << "\n";
+        std::cout << "Response:\n" << postRes.body << "\n";
 
     } catch (const std::exception& ex) {
-        std::cerr << "HTTP Error: " << ex.what() << "\n";
+        std::cerr << "Error: " << ex.what() << "\n";
     }
     return 0;
 }
 ```
 
-### 2. HTTPS Server Stream & Request Parsing
+### 2. HTTPS Server Connection Handler
 
 ```cpp
 #include <HTTPS_Parser.h>
 #include <iostream>
 
 void handleClient(SOCKET clientSocket) {
-    // Load certificate by Subject Name from the Windows "MY" (Personal) store
+    // Load server certificate by Subject Name from the Windows "MY" (Personal) store
     PCCERT_CONTEXT serverCert = HttpServerParser::loadCertificateFromStore(L"localhost");
     if (!serverCert) {
-        std::cerr << "Certificate not found in Windows MY store.\n";
+        std::cerr << "Certificate 'localhost' not found in Windows MY store.\n";
         closesocket(clientSocket);
         return;
     }
 
     try {
-        // Wrap the accepted Winsock SOCKET in a server-side SChannel TLS stream
-        TlsStream tlsStream(clientSocket, /*isServer=*/true, "", serverCert);
+        // Perform SChannel server TLS handshake on the accepted Winsock socket
+        TlsStream stream(clientSocket, /*isServer=*/true, "", serverCert);
 
         // Receive and parse the incoming HTTP/1.x request
-        HttpRequest req = HttpServerParser::receiveRequest(tlsStream);
+        HttpRequest req = HttpServerParser::receiveRequest(stream);
         std::cout << req.method << " " << req.target << " " << req.httpVersion << "\n";
+        std::cout << "Host: " << req.getHeader("Host") << "\n";
 
-        // Send an HTTP 200 OK response
+        // Send an HTTP/1.1 200 OK response
         HttpServerParser::sendResponse(
-            tlsStream,
+            stream,
             200,
             "OK",
-            "text/plain",
-            "Hello over Windows SChannel HTTPS!"
+            "application/json",
+            R"({"status":"ok"})"
         );
     } catch (const std::exception& ex) {
-        std::cerr << "Server Error: " << ex.what() << "\n";
+        std::cerr << "Server error: " << ex.what() << "\n";
     }
 
     CertFreeCertificateContext(serverCert);
@@ -159,32 +177,51 @@ void handleClient(SOCKET clientSocket) {
 
 ---
 
-## API Reference
+## Local HTTPS Testing (Self-Signed Certificate)
 
-### `HttpClient`
-* `explicit HttpClient(bool ignoreCertificateErrors = false)` — Constructs an HTTP/HTTPS client.
-* `void setIgnoreCertificateErrors(bool ignore)` — Toggles TLS certificate validation checks.
-* `Response get(const std::string& url) const` — Performs an HTTP/HTTPS `GET` request.
-* `Response post(const std::string& url, const std::string& body, const std::string& contentType = "application/octet-stream") const` — Performs an HTTP/HTTPS `POST` request.
-* `HttpClient::Response` — Holds `statusCode` (`int`), `reasonPhrase`, `headers`, `body`, and `getHeader(name)` (case-insensitive).
+To test `HttpServerParser` locally over HTTPS, generate a self-signed certificate in the Windows Personal (`Cert:\CurrentUser\My`) store using PowerShell:
 
-### `TlsStream`
-* `TlsStream(SOCKET socket, bool isServer, const std::string& serverName = "", PCCERT_CONTEXT serverCert = nullptr, bool ignoreCertErrors = false)` — Performs the SChannel TLS handshake on an active Winsock `SOCKET` (or operates in raw unencrypted mode if `serverCert == nullptr` on server or `serverName.empty()` on client).
-* `void sendAll(const std::string& data)` — Encrypts (if TLS is active) and transmits all bytes over the socket.
-* `int recvSome(char* outBuffer, std::size_t outCapacity)` — Reads and decrypts incoming data; returns `0` on clean EOF or TLS `close_notify`.
+```powershell
+# 1. Create a self-signed certificate valid for localhost in your Personal ("MY") store
+$cert = New-SelfSignedCertificate `
+    -DnsName "localhost" `
+    -CertStoreLocation "Cert:\CurrentUser\My" `
+    -FriendlyName "HTTPS_Parser Localhost Test" `
+    -NotAfter (Get-Date).AddYears(1)
 
-### `HttpServerParser`
-* `static HttpRequest receiveRequest(TlsStream& stream)` — Reads and parses an HTTP/1.x request from a `TlsStream`.
-* `static void sendResponse(TlsStream& stream, int statusCode, const std::string& reasonPhrase, const std::string& contentType, const std::string& body)` — Formats and sends an HTTP/1.1 response with `Connection: close`.
-* `static PCCERT_CONTEXT loadCertificateFromStore(const std::wstring& subjectName)` — Searches the Windows `"MY"` certificate store by subject string. Free the returned pointer with `CertFreeCertificateContext()`.
+# 2. (Optional) Trust the certificate locally so HttpClient(false) validates it without errors
+$rootStore = New-Object System.Security.Cryptography.X509Certificates.X509Store("Root", "CurrentUser")
+$rootStore.Open("ReadWrite")
+$rootStore.Add($cert)
+$rootStore.Close()
+```
+
+Once created, `HttpServerParser::loadCertificateFromStore(L"localhost")` will find and load this certificate automatically. To remove it later, open `certmgr.msc` and delete the certificate from **Personal -> Certificates** and **Trusted Root Certification Authorities -> Certificates**.
 
 ---
 
-## Built-In Limits & Defaults
+## API Reference
 
-| Parameter | Value |
+### `HttpClient`
+| Method / Member | Description |
 | :--- | :--- |
-| **Max Client Response Size** | `64 MiB` (`67,108,864` bytes) |
-| **Max Server Request Body Size** | `64 MiB` (`67,108,864` bytes) |
-| **Max Server Request Header Size** | `64 KiB` (`65,536` bytes) |
-| **Socket Send / Receive Timeout** | `30 seconds` (`30,000 ms`) |
+| `explicit HttpClient(bool ignoreCertificateErrors = false)` | Constructs an HTTP/HTTPS client instance. |
+| `void setIgnoreCertificateErrors(bool ignore)` | Enables or disables TLS certificate verification errors. |
+| `Response get(const std::string& url) const` | Sends an HTTP/1.1 `GET` request to an `http://` or `https://` URL. |
+| `Response post(const std::string& url, const std::string& body, const std::string& contentType = "application/octet-stream") const` | Sends an HTTP/1.1 `POST` request with the given payload and `Content-Type`. |
+| `HttpClient::Response` | Struct holding `statusCode` (`int`), `reasonPhrase`, `headers`, `body`, and `getHeader(name)`. |
+
+### `TlsStream`
+| Method / Member | Description |
+| :--- | :--- |
+| `TlsStream(SOCKET socket, bool isServer, const std::string& serverName = "", PCCERT_CONTEXT serverCert = nullptr, bool ignoreCertErrors = false)` | Initializes an SChannel TLS session (or plain-text socket wrapper if `serverName` / `serverCert` is omitted). |
+| `void sendAll(const std::string& data)` | Encrypts (if TLS is active) and sends all bytes over the socket. |
+| `int recvSome(char* outBuffer, std::size_t outCapacity)` | Decrypts and reads available bytes into `outBuffer`; returns `0` on clean connection close. |
+
+### `HttpServerParser` & `HttpRequest`
+| Method / Member | Description |
+| :--- | :--- |
+| `static HttpRequest receiveRequest(TlsStream& stream)` | Reads and parses an HTTP/1.x request line, headers, and `Content-Length` body. |
+| `static void sendResponse(TlsStream& stream, int statusCode, const std::string& reasonPhrase, const std::string& contentType, const std::string& body)` | Formats and transmits an HTTP/1.1 response with `Connection: close`. |
+| `static PCCERT_CONTEXT loadCertificateFromStore(const std::wstring& subjectName)` | Finds a certificate by subject string in the Windows `"MY"` store. Free with `CertFreeCertificateContext()`. |
+| `HttpRequest` | Struct holding `method`, `target`, `httpVersion`, `headers`, `body`, and `getHeader(name)`. |
